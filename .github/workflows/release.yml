@@ -1,0 +1,71 @@
+name: Build GitHub Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build Tauri app (portable only)
+        shell: pwsh
+        run: npm run tauri build
+
+      - name: Prepare release assets (portable only)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path release-assets -Force | Out-Null
+
+          $portableExe = Get-ChildItem -Path "target/release/bundle/nsis" `
+                                       -Filter "ClickPulse_*_x64.exe" `
+                                       -ErrorAction SilentlyContinue
+
+          if ($portableExe) {
+            Copy-Item -Path $portableExe.FullName -Destination "release-assets\"
+            Write-Host "✅ Portable executable copied successfully"
+          } else {
+            Write-Error "❌ No portable .exe found!"
+            exit 1
+          }
+
+      - name: Create GitHub Release
+        id: create_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: "ClickPulse ${{ github.ref_name }}"
+          body: |
+            **Portable version only** — no installer required.
+
+            Just download `ClickPulse.exe` and run it.
+          draft: false
+          prerelease: false
+          files: release-assets/*.exe
+
+      - name: Remove source code archives
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete-asset ${{ github.ref_name }} "Source code (zip)" --yes || true
+          gh release delete-asset ${{ github.ref_name }} "Source code (tar.gz)" --yes || true
